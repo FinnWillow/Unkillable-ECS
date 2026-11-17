@@ -29,6 +29,12 @@ public partial class ECSEntity : Node3D {
     }
 
     private void ChildEnterTree(Node node) {
+        if (IsContainer(node)) {
+            node.ChildEnteredTree += ChildEnterTree;
+            node.ChildExitingTree += ChildExitTree;
+            return;
+        }
+        
         if (node is not ECSComponent comp) {
             throw new ArgumentException($"\"{node.GetPath()}\" node is not a component.");
         }
@@ -43,6 +49,12 @@ public partial class ECSEntity : Node3D {
     }
 
     private void ChildExitTree(Node node) {
+        if (IsContainer(node)) {
+            node.ChildEnteredTree -= ChildEnterTree;
+            node.ChildExitingTree -= ChildExitTree;
+            return;
+        }
+
         if (node is not ECSComponent comp) {
             return;
         }
@@ -53,6 +65,10 @@ public partial class ECSEntity : Node3D {
             Mask &= ~(UInt128.One << comp.TypeId);
             World.MarkDirty(this);
         }
+    }
+
+    private static bool IsContainer(Node node) {
+        return node.GetType() == typeof(Node);
     }
 
     private void FindWorld() {
