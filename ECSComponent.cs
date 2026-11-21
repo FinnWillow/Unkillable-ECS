@@ -8,8 +8,13 @@ using Godot;
 [GlobalClass]
 public partial class ECSComponent : Node {
     public int TypeId { get; }
+    public ECSEntity Entity { get; internal set; }
 
     protected ECSComponent() {
         TypeId = ComponentTypes.IdOf(GetType());
+    }
+
+    protected void MarkChanged() {
+        Entity?.World.Enqueue(ECSEventKind.ComponentChanged, Entity, this);
     }
 }

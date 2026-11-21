@@ -5,83 +5,34 @@ using Godot;
 
 [GlobalClass]
 public partial class ECSWorld : Node3D {
-    private bool _ticking;
+    private bool _busy;
     private readonly List<ECSSystem> _systems = [];
     private readonly List<ECSEntity> _entities = [];
-    private readonly HashSet<ECSEntity> _dirty = [];
-    private readonly HashSet<ECSEntity> _removed = [];
-
-    public void AddSystem(ECSSystem system) {
-        ArgumentNullException.ThrowIfNull(system);
-        system.Attach(this);
-        _systems.Add(system);
-
-        foreach (ECSEntity entity in _entities) {
-            system.Refresh(entity);
-        }
-    }
-
-    public T GetSystem<T>() where T : ECSSystem {
-        return _systems.OfType<T>().FirstOrDefault();
-    }
-
-    internal void MarkDirty(ECSEntity entity) {
-        if (_ticking) {
-            _dirty.Add(entity);
-            return;
-        }
-
-        RefreshEntity(entity);
-    }
-
-    internal void Register(ECSEntity entity) {
-        _entities.Add(entity);
-        MarkDirty(entity);
-        _removed.Remove(entity);
-    }
-
-    internal void Unregister(ECSEntity entity) {
-        if (_ticking) {
-            _removed.Add(entity);
-            return;
-        }
-
-        RemoveNow(entity);
-    }
-
-    private void RemoveNow(ECSEntity entity) {
-        _entities.Remove(entity);
-        _dirty.Remove(entity);
-
-        foreach (ECSSystem system in _systems) {
-            system.Forget(entity);
-        }
-    }
-
-    private void Flush() {
-        foreach (ECSEntity entity in _removed) {
-            RemoveNow(entity);
-        }
-        _removed.Clear();
-
-        foreach (ECSEntity entity in _dirty) {
-            RefreshEntity(entity);
-        }
-        _dirty.Clear();
-    }
+    private readonly List<ECSEvent> _queue = [];
 
     public override void _Process(double delta) {
         base._Process(delta);
-
-        foreach (ECSSystem system in _systems) {
-            Act(() => system.OnProcess(delta));
+        _busy = true;
+        try {
+            foreach (ECSSystem system in _systems) {
+                system.OnProcess(delta);
+                Flush();
+            }
+        } finally {
+            _busy = false;
         }
     }
 
     public override void _PhysicsProcess(double delta) {
         base._PhysicsProcess(delta);
-        foreach (ECSSystem system in _systems) {
-            Act(() => system.OnPhysics(delta));
+        _busy = true;
+        try {
+            foreach (ECSSystem system in _systems) {
+                system.OnPhysics(delta);
+                Flush();
+            }
+        } finally {
+            _busy = false;
         }
     }
 
@@ -90,32 +41,71 @@ public partial class ECSWorld : Node3D {
         AddSystems();
     }
 
-    protected virtual void AddSystems() { }
-
     public void Integrate(ECSEntity entity, PhysicsDirectBodyState3D state) {
-        foreach (ECSSystem system in _systems) {
-            if (!system.Matches(entity)) {
-                continue;
-            }
-
-            Act(() => system.OnIntegrate(entity, state));
-        }
-    }
-
-    private void Act(Action action) {
-        _ticking = true;
+        _busy = true;
         try {
-            action();
+            foreach (ECSSystem system in _systems) {
+                if (!system.Matches(entity)) {
+                    continue;
+                }
+
+                system.OnIntegrate(entity, state);
+                Flush();
+            }
         } finally {
-            _ticking = false;            
-        }
-
-        Flush();
-    }
-
-    private void RefreshEntity(ECSEntity entity) {
-        foreach (ECSSystem system in _systems) {
-            system.Refresh(entity);
+            _busy = false;
         }
     }
+
+    public void AddSystem(ECSSystem system) {
+        ArgumentNullException.ThrowIfNull(system);
+        system.Attach(this);
+        _systems.Add(system);
+
+        foreach (ECSEntity entity in _entities) {
+            system.Handle(new(ECSEventKind.EntityAdded, entity, null));
+        }
+    }
+
+    public T GetSystem<T>() where T : ECSSystem {
+        return _systems.OfType<T>().FirstOrDefault();
+    }
+
+    internal void Register(ECSEntity entity) {
+        _entities.Add(entity);
+        Enqueue(ECSEventKind.EntityAdded, entity);
+    }
+
+    internal void Unregister(ECSEntity entity) {
+        _entities.Remove(entity);
+        Enqueue(ECSEventKind.EntityRemoved, entity);
+    }
+
+    internal void Enqueue(ECSEventKind kind, ECSEntity entity, ECSComponent component = null) {
+        _queue.Add(new(kind, entity, component));
+        if (_busy) {
+            return;
+        }
+
+        _busy = true;
+        try {
+            Flush();
+        } finally {
+            _busy = false;
+        }
+    }
+
+    private void Flush() {
+        try {
+            for (int i = 0; i < _queue.Count; i++) {
+                foreach (ECSSystem system in _systems) {
+                    system.Handle(_queue[i]);
+                }
+            }
+        } finally {
+            _queue.Clear();
+        }
+    }
+
+    protected virtual void AddSystems() { }
 }

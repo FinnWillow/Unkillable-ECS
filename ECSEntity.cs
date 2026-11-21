@@ -9,13 +9,16 @@ public partial class ECSEntity : Node3D {
     public ECSBody Body;
     public Node3D Root;
     public UInt128 Mask { get; private set; }
+    internal bool InWorld { get; private set; }
 
     private readonly IList[] _components = new IList[ComponentTypes.Max];
+    internal IList ComponentsOf(int typeId) => _components[typeId];
 
     public override void _EnterTree() {
         base._EnterTree();
         Root = GetParent<Node3D>();
         FindWorld();
+        InWorld = true;
         World.Register(this);
         ChildEnteredTree += ChildEnterTree;
         ChildExitingTree += ChildExitTree;
@@ -23,6 +26,7 @@ public partial class ECSEntity : Node3D {
 
     public override void _ExitTree() {
         base._ExitTree();
+        InWorld = false;
         World.Unregister(this);
         ChildEnteredTree -= ChildEnterTree;
         ChildExitingTree -= ChildExitTree;
@@ -42,10 +46,12 @@ public partial class ECSEntity : Node3D {
         _components[comp.TypeId] ??= (IList)Activator.CreateInstance(
             typeof(List<>).MakeGenericType(comp.GetType())
         );
+
+        comp.Entity = this;
         _components[comp.TypeId].Add(comp);
         Mask |= UInt128.One << comp.TypeId;
 
-        World.MarkDirty(this);
+        World.Enqueue(ECSEventKind.ComponentAdded, this, comp);
     }
 
     private void ChildExitTree(Node node) {
@@ -61,10 +67,12 @@ public partial class ECSEntity : Node3D {
 
         IList list = _components[comp.TypeId];
         list.Remove(comp);
+        comp.Entity = null;
         if (list.Count == 0) {
             Mask &= ~(UInt128.One << comp.TypeId);
-            World.MarkDirty(this);
         }
+
+        World.Enqueue(ECSEventKind.ComponentRemoved, this, comp);
     }
 
     private static bool IsContainer(Node node) {
