@@ -59,5 +59,5 @@ public static class ComponentTypes {
 /// </summary>
 /// <typeparam name="T">The type of the component.</typeparam>
 public static class ComponentType<T> where T : ECSComponent {
-    public static readonly int Id = ComponentTypes.IdOf(typeof(T));
+    public static readonly int Id = ComponentTypes.IdOf(typeof(T)); 
 }
